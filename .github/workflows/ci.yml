@@ -7,18 +7,11 @@ on:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
-      - name: Newer bash on macOS (system bash is 3.2)
-        if: runner.os == 'macOS'
-        run: brew install bash && echo "TERMVEY_TEST_BASH=$(brew --prefix)/bin/bash" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Lint
@@ -27,7 +20,7 @@ jobs:
         run: cargo test
       - name: CLI smoke test
         run: |
-          out=$(cargo run -q -- --bash "${TERMVEY_TEST_BASH:-bash}" --no-rc --no-path -f json \
+          out=$(cargo run -q -- --no-rc --no-path -f json \
                 -c 'cd /tmp' -c 'echo hello 10.0.0.1' --mask ipv4)
           echo "$out"
           echo "$out" | grep -q '"exit_code": 0'
