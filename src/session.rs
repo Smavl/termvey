@@ -1,0 +1,353 @@
+//! A real interactive bash running in a pseudo-terminal.
+//!
+//! Bash starts with a generated rcfile that sources `~/.bashrc`, saves the
+//! user's PS1/PS2/PROMPT_COMMAND, then silences its own prompt and echo.
+//! Each command is run with `eval`; afterwards a helper prints the exit code
+//! and the user's prompt, expanded with `${PS1@P}` exactly as bash would draw
+//! it. Those pieces are framed by markers (ASCII RS/US bytes plus a nonce),
+//! so everything else read from the terminal is the command's own output.
+
+use crate::config::{PathStyle, Settings};
+use anyhow::{Context, Result, anyhow, bail};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A prompt as bash rendered it (raw, escape codes included).
+#[derive(Debug, Clone)]
+pub struct Prompt {
+    pub pwd: String,
+    pub home: String,
+    pub ps1: String,
+    pub ps2: String,
+}
+
+/// One command and what it printed.
+#[derive(Debug, Clone)]
+pub struct Step {
+    /// The prompt shown before the command was typed.
+    pub prompt: Prompt,
+    pub command: String,
+    /// Raw terminal output (escape codes, CRLF and all).
+    pub output: String,
+    /// `None` when the shell exited during the command.
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+}
+
+enum ReadResult {
+    Found(Vec<u8>),
+    Eof(Vec<u8>),
+    Timeout,
+}
+
+pub struct Session {
+    _master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    rx: Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    eof: bool,
+    nonce: String,
+    dir: tempfile::TempDir,
+    counter: usize,
+    timeout: Duration,
+    /// The prompt currently on screen, waiting for the next command.
+    prompt: Option<Prompt>,
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+fn rcfile(nonce: &str, s: &Settings) -> String {
+    let load = if s.load_rc {
+        "[ -f ~/.bashrc ] && . ~/.bashrc"
+    } else {
+        ":"
+    };
+    let path = match s.path {
+        PathStyle::Keep => "keep",
+        PathStyle::Basename => "basename",
+        PathStyle::Hide => "hide",
+    };
+    format!(
+        r#"{load}
+__termvey_ps1=${{PS1-}}
+__termvey_ps2=${{PS2-> }}
+__termvey_pc=("${{PROMPT_COMMAND[@]}}")
+unset PROMPT_COMMAND
+PS1='' PS2='' PS0=''
+unset HISTFILE
+set +o history
+stty -echo 2>/dev/null
+__termvey_n={nonce}
+__termvey_path={path}
+__termvey_ph={ph}
+__termvey_prompt() {{
+  local __termvey_rc=$1 __termvey_c __termvey_p __termvey_p2
+  PS1=$__termvey_ps1
+  for __termvey_c in "${{__termvey_pc[@]}}"; do
+    (exit "$__termvey_rc"); eval "$__termvey_c"
+  done
+  __termvey_p=$PS1
+  PS1=''
+  case $__termvey_path in
+    hide) __termvey_p=${{__termvey_p//\\w/"$__termvey_ph"}}; __termvey_p=${{__termvey_p//\\W/"$__termvey_ph"}} ;;
+    basename) __termvey_p=${{__termvey_p//\\w/\\W}} ;;
+  esac
+  __termvey_p2=${{__termvey_ps2@P}}
+  (exit "$__termvey_rc"); __termvey_p=${{__termvey_p@P}}
+  printf '\036TVEY%s:P\037%s\037%s\037%s\037%s\036TVEY%s:E\037' "$__termvey_n" "$PWD" "$HOME" "$__termvey_p" "$__termvey_p2" "$__termvey_n"
+}}
+__termvey_done() {{
+  printf '\036TVEY%s:D%s\037' "$__termvey_n" "$1"
+  __termvey_prompt "$1"
+}}
+printf '\036TVEY%s:R\037' "$__termvey_n"
+"#,
+        nonce = shell_quote(nonce),
+        path = shell_quote(path),
+        ph = shell_quote(&s.path_placeholder),
+    )
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+impl Session {
+    pub fn start(s: &Settings) -> Result<Self> {
+        let dir = tempfile::Builder::new().prefix("termvey-").tempdir()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let nonce = format!("{:x}{:x}", now.as_nanos(), std::process::id());
+        let rc = dir.path().join("rc.bash");
+        std::fs::write(&rc, rcfile(&nonce, s))?;
+
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: s.rows,
+                cols: s.cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| anyhow!("opening a pty: {e}"))?;
+
+        let mut cmd = CommandBuilder::new("bash");
+        cmd.arg("--noediting");
+        cmd.arg("--rcfile");
+        cmd.arg(&rc);
+        cmd.arg("-i");
+        let cwd: PathBuf = match &s.cwd {
+            Some(c) => c.clone(),
+            None => std::env::current_dir()?,
+        };
+        cmd.cwd(&cwd);
+        if std::env::var_os("TERM").is_none_or(|t| t == "dumb") {
+            cmd.env("TERM", "xterm-256color");
+        }
+
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| anyhow!("starting bash: {e}"))?;
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader().map_err(|e| anyhow!("{e}"))?;
+        let writer = pair.master.take_writer().map_err(|e| anyhow!("{e}"))?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = [0u8; 8192];
+            loop {
+                match reader.read(&mut b) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.send(b[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut sess = Session {
+            _master: pair.master,
+            writer,
+            child,
+            rx,
+            buf: Vec::new(),
+            eof: false,
+            nonce,
+            dir,
+            counter: 0,
+            timeout: Duration::from_secs_f64(s.timeout_secs.max(0.1)),
+            prompt: None,
+        };
+
+        // Discard everything ~/.bashrc prints (motd, fetch tools, ...).
+        let ready = sess.marker("R");
+        match sess.read_until(&ready, STARTUP_TIMEOUT) {
+            ReadResult::Found(_) => {}
+            ReadResult::Eof(out) => bail!(
+                "bash exited during startup. Output:\n{}",
+                String::from_utf8_lossy(&out)
+            ),
+            ReadResult::Timeout => bail!(
+                "bash did not become ready. Does ~/.bashrc start another program or wait for input? Try --no-rc"
+            ),
+        }
+        sess.send(b"__termvey_prompt 0\n")?;
+        sess.prompt = sess.read_prompt()?;
+        if sess.prompt.is_none() {
+            bail!("bash exited before showing a prompt");
+        }
+        Ok(sess)
+    }
+
+    /// The prompt left on screen after the last command, if the shell is alive.
+    pub fn current_prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    /// Run one command. Returns `None` if the shell has already exited.
+    pub fn run(&mut self, command: &str) -> Result<Option<Step>> {
+        let Some(prompt) = self.prompt.take() else {
+            return Ok(None);
+        };
+        self.counter += 1;
+        let file = self.dir.path().join(format!("cmd-{}", self.counter));
+        std::fs::write(&file, command)?;
+        let line = format!(
+            "eval \"$(<{})\" </dev/null; __termvey_done $?\n",
+            shell_quote(&file.to_string_lossy())
+        );
+        self.send(line.as_bytes())?;
+
+        let done = self.marker("D");
+        let mut timed_out = false;
+        let output = match self.read_until(&done, self.timeout) {
+            ReadResult::Found(o) => o,
+            ReadResult::Eof(o) => return Ok(Some(self.ended(prompt, command, o, false))),
+            ReadResult::Timeout => {
+                timed_out = true;
+                // The terminal shows ^C where the interrupt happened.
+                self.buf.extend_from_slice(b"^C");
+                // Ctrl-C, like you would. Bash drops the rest of the line, so
+                // ask for the end marker again.
+                self.send(b"\x03")?;
+                std::thread::sleep(Duration::from_millis(300));
+                self.send(b"__termvey_done 130\n")?;
+                match self.read_until(&done, Duration::from_secs(10)) {
+                    ReadResult::Found(o) => o,
+                    ReadResult::Eof(o) => return Ok(Some(self.ended(prompt, command, o, true))),
+                    ReadResult::Timeout => bail!("command did not stop after Ctrl-C: {command}"),
+                }
+            }
+        };
+
+        let code = match self.read_until(b"\x1f", PROMPT_TIMEOUT) {
+            ReadResult::Found(c) => String::from_utf8_lossy(&c).trim().parse::<i32>().ok(),
+            _ => bail!("lost the shell while reading the exit code"),
+        };
+        self.prompt = self.read_prompt()?;
+
+        Ok(Some(Step {
+            prompt,
+            command: command.to_string(),
+            output: String::from_utf8_lossy(&output).into_owned(),
+            exit_code: code,
+            timed_out,
+        }))
+    }
+
+    fn ended(&mut self, prompt: Prompt, command: &str, out: Vec<u8>, timed_out: bool) -> Step {
+        self.prompt = None;
+        Step {
+            prompt,
+            command: command.to_string(),
+            output: String::from_utf8_lossy(&out).into_owned(),
+            exit_code: None,
+            timed_out,
+        }
+    }
+
+    fn marker(&self, kind: &str) -> Vec<u8> {
+        let mut m = format!("\x1eTVEY{}:{}", self.nonce, kind).into_bytes();
+        if kind != "D" {
+            m.push(0x1f);
+        }
+        m
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+        self.writer
+            .write_all(bytes)
+            .context("writing to the shell")?;
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    fn read_prompt(&mut self) -> Result<Option<Prompt>> {
+        let (p, e) = (self.marker("P"), self.marker("E"));
+        match self.read_until(&p, PROMPT_TIMEOUT) {
+            ReadResult::Found(_) => {}
+            ReadResult::Eof(_) => return Ok(None),
+            ReadResult::Timeout => bail!("timed out waiting for the prompt (slow PROMPT_COMMAND?)"),
+        }
+        let payload = match self.read_until(&e, PROMPT_TIMEOUT) {
+            ReadResult::Found(b) => String::from_utf8_lossy(&b).into_owned(),
+            ReadResult::Eof(_) => return Ok(None),
+            ReadResult::Timeout => bail!("timed out reading the prompt"),
+        };
+        let mut parts = payload.splitn(4, '\x1f');
+        let mut next = || parts.next().unwrap_or_default().to_string();
+        Ok(Some(Prompt {
+            pwd: next(),
+            home: next(),
+            ps1: next(),
+            ps2: next(),
+        }))
+    }
+
+    /// Read until `marker`; return what came before it and consume both.
+    fn read_until(&mut self, marker: &[u8], timeout: Duration) -> ReadResult {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(pos) = find(&self.buf, marker) {
+                let before = self.buf[..pos].to_vec();
+                self.buf.drain(..pos + marker.len());
+                return ReadResult::Found(before);
+            }
+            if self.eof {
+                return ReadResult::Eof(std::mem::take(&mut self.buf));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(left) {
+                Ok(chunk) => self.buf.extend_from_slice(&chunk),
+                Err(RecvTimeoutError::Timeout) => return ReadResult::Timeout,
+                Err(RecvTimeoutError::Disconnected) => self.eof = true,
+            }
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if !self.eof {
+            let _ = self.writer.write_all(b"exit\n");
+            let _ = self.writer.flush();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}

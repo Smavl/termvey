@@ -1,0 +1,9 @@
+{
+  "name": "termvey",
+  "version": "0.1.0",
+  "description": "Run PoC commands for real in your own bash and get the session back exactly as it looked in your terminal (your prompt, aliases, colors), with path/username/IP redaction. MCP server plus a skill for writing advisory PoCs.",
+  "author": {
+    "name": "smavl"
+  },
+  "keywords": ["security", "advisory", "poc", "terminal", "transcript", "mcp"]
+}

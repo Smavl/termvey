@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "termvey",
+  "description": "termvey: authentic terminal transcripts for PoCs",
+  "owner": {
+    "name": "smavl"
+  },
+  "plugins": [
+    {
+      "name": "termvey",
+      "description": "Run PoC commands in your real bash and capture the session as it looked on screen, with redaction.",
+      "source": "./",
+      "category": "security"
+    }
+  ]
+}

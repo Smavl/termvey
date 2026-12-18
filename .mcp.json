@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "termvey": {
+      "command": "termvey",
+      "args": ["mcp"]
+    }
+  }
+}

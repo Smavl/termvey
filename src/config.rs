@@ -1,0 +1,207 @@
+//! Settings: defaults, then the config file, then CLI flags (or MCP arguments).
+
+use crate::tokens::TokenKind;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    /// Plain text, colors stripped (what you get copying from a terminal).
+    Plain,
+    /// Keep colors as ANSI escape codes.
+    Ansi,
+    /// Plain text inside a ```console fence.
+    Markdown,
+    /// Per-step prompt/command/output/exit code plus the transcript.
+    Json,
+    /// The full document: lines of styled, role-tagged spans and typed tokens.
+    Tokens,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum PathStyle {
+    /// Show the path exactly as your prompt does.
+    Keep,
+    /// Show only the last directory component.
+    Basename,
+    /// Remove the path from the prompt (replaced by the placeholder).
+    Hide,
+}
+
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub format: Format,
+    pub path: PathStyle,
+    pub path_placeholder: String,
+    /// Literal (from, to) replacements applied to prompts, commands and output.
+    pub replace: Vec<(String, String)>,
+    /// Token kinds to mask in commands and output.
+    pub mask: Vec<TokenKind>,
+    pub mask_with: String,
+    pub cwd: Option<PathBuf>,
+    pub cols: u16,
+    pub rows: u16,
+    pub timeout_secs: f64,
+    pub load_rc: bool,
+    pub keep_comments: bool,
+    pub final_prompt: bool,
+    pub fail_fast: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            format: Format::Plain,
+            path: PathStyle::Keep,
+            path_placeholder: String::new(),
+            replace: Vec::new(),
+            mask: Vec::new(),
+            mask_with: "[REDACTED]".to_string(),
+            cwd: None,
+            cols: 100,
+            rows: 30,
+            timeout_secs: 30.0,
+            load_rc: true,
+            keep_comments: false,
+            final_prompt: false,
+            fail_fast: false,
+        }
+    }
+}
+
+impl Settings {
+    /// Call once all sources are applied: longest replacement first, so a
+    /// path and its parent directory both get replaced sensibly.
+    pub fn finalize(&mut self) {
+        self.replace.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
+        self.mask.dedup();
+    }
+}
+
+/// On-disk config (TOML). Every field is optional.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileConfig {
+    pub format: Option<Format>,
+    pub final_prompt: Option<bool>,
+    pub fail_fast: Option<bool>,
+    pub keep_comments: Option<bool>,
+    pub prompt: PromptConfig,
+    pub redact: RedactConfig,
+    pub session: SessionConfig,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PromptConfig {
+    pub path: Option<PathStyle>,
+    pub path_placeholder: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RedactConfig {
+    pub replace: Vec<Replacement>,
+    pub mask: Vec<TokenKind>,
+    pub mask_with: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Replacement {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionConfig {
+    pub cwd: Option<PathBuf>,
+    pub cols: Option<u16>,
+    pub rows: Option<u16>,
+    pub timeout: Option<f64>,
+    pub load_rc: Option<bool>,
+}
+
+impl FileConfig {
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading config {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))
+    }
+
+    /// `$XDG_CONFIG_HOME/termvey/config.toml` or `~/.config/termvey/config.toml`.
+    pub fn default_path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("termvey").join("config.toml"))
+    }
+
+    /// Load `explicit`, or the default path if it exists, into `s`.
+    pub fn load_into(explicit: Option<&Path>, s: &mut Settings) -> Result<()> {
+        match explicit {
+            Some(p) => Self::load(p)?.apply(s),
+            None => {
+                if let Some(p) = Self::default_path().filter(|p| p.exists()) {
+                    Self::load(&p)?.apply(s);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply(self, s: &mut Settings) {
+        if let Some(v) = self.format {
+            s.format = v
+        }
+        if let Some(v) = self.final_prompt {
+            s.final_prompt = v
+        }
+        if let Some(v) = self.fail_fast {
+            s.fail_fast = v
+        }
+        if let Some(v) = self.keep_comments {
+            s.keep_comments = v
+        }
+        if let Some(v) = self.prompt.path {
+            s.path = v
+        }
+        if let Some(v) = self.prompt.path_placeholder {
+            s.path_placeholder = v
+        }
+        s.replace
+            .extend(self.redact.replace.into_iter().map(|r| (r.from, r.to)));
+        s.mask.extend(self.redact.mask);
+        if let Some(v) = self.redact.mask_with {
+            s.mask_with = v
+        }
+        if let Some(v) = self.session.cwd {
+            s.cwd = Some(v)
+        }
+        if let Some(v) = self.session.cols {
+            s.cols = v
+        }
+        if let Some(v) = self.session.rows {
+            s.rows = v
+        }
+        if let Some(v) = self.session.timeout {
+            s.timeout_secs = v
+        }
+        if let Some(v) = self.session.load_rc {
+            s.load_rc = v
+        }
+    }
+}
+
+/// Parse `FROM=TO` (split at the first `=`).
+pub fn parse_replacement(s: &str) -> Result<(String, String)> {
+    match s.split_once('=') {
+        Some(("", _)) => bail!("--replace: FROM must not be empty"),
+        Some((from, to)) => Ok((from.to_string(), to.to_string())),
+        None => bail!("--replace expects FROM=TO, got {s:?}"),
+    }
+}
