@@ -42,6 +42,10 @@ struct Opts {
     fail_fast: Option<bool>,
     keep_comments: Option<bool>,
     load_rc: Option<bool>,
+    fence_lang: Option<String>,
+    split_files: Option<bool>,
+    file_label: Option<String>,
+    prompt_newline: Option<bool>,
 }
 
 impl Opts {
@@ -86,6 +90,18 @@ impl Opts {
         }
         if let Some(v) = self.load_rc {
             s.load_rc = v
+        }
+        if let Some(v) = self.fence_lang {
+            s.fence_lang = v
+        }
+        if let Some(v) = self.split_files {
+            s.split_files = v
+        }
+        if let Some(v) = self.file_label {
+            s.file_label = v
+        }
+        if let Some(v) = self.prompt_newline {
+            s.prompt_newline = v
         }
         s.finalize();
         s
@@ -138,7 +154,11 @@ fn output_opts_schema() -> Value {
         "final_prompt": {"type": "boolean", "description": "End with the empty prompt after the last command, like a screenshot. Default false."},
         "cols": {"type": "integer", "minimum": 20, "maximum": 1000, "description": "Terminal width (affects ls columns, wrapping tools). Default 100."},
         "rows": {"type": "integer", "minimum": 5, "maximum": 1000, "description": "Terminal height. Default 30."},
-        "load_rc": {"type": "boolean", "description": "Source ~/.bashrc (the user's real prompt and aliases). Default true."}
+        "load_rc": {"type": "boolean", "description": "Source ~/.bashrc (the user's real prompt and aliases). Default true."},
+        "fence_lang": {"type": "string", "description": "Language tag on the markdown console fence, e.g. console (default), bash, shell-session, text."},
+        "split_files": {"type": "boolean", "description": "Markdown: commands that only write a file from a heredoc (cat > payload.yaml <<'EOF' ... EOF) become their own labeled file block with a language from the extension, between console blocks. Default false."},
+        "file_label": {"type": "string", "description": "Label above each file block; {name} is the file name. Default \"**{name}**\". Empty: no label."},
+        "prompt_newline": {"type": "boolean", "description": "When output does not end with a newline, start the next prompt on a new line instead of right after it. Default false (faithful)."}
     })
 }
 
@@ -190,9 +210,10 @@ fn tools() -> Value {
                         }
                     },
                     "stop_reason": {"type": ["string", "null"], "enum": ["shell_exited", "fail_fast", null]},
-                    "commands_given": {"type": "integer"}
+                    "commands_given": {"type": "integer"},
+                    "warnings": {"type": "array", "items": {"type": "string"}, "description": "Redaction that did not fully take. Empty when everything asked for was hidden."}
                 },
-                "required": ["transcript", "steps", "stop_reason", "commands_given"]
+                "required": ["transcript", "steps", "stop_reason", "commands_given", "warnings"]
             },
             "annotations": {
                 "title": "Run commands and capture the terminal session",
@@ -300,6 +321,12 @@ fn status_line(doc: &Document) -> String {
             s.push_str(" Stopped at the first failure (fail_fast).")
         }
         None => {}
+    }
+    if !doc.warnings.is_empty() {
+        s.push_str(&format!(
+            " REDACTION WARNINGS (check before publishing): {}.",
+            doc.warnings.join("; ")
+        ));
     }
     s.push_str(" Use the transcript as-is; to change it, rerun with different options.");
     s
@@ -442,14 +469,15 @@ impl Server {
         };
         json!({
             "content": [
-                {"type": "text", "text": render::render(&doc, s.format)},
+                {"type": "text", "text": render::render(&doc, &s)},
                 {"type": "text", "text": status_line(&doc)}
             ],
             "structuredContent": {
                 "transcript": render::plain(&doc),
                 "steps": render::steps(&doc),
                 "stop_reason": doc.stop_reason,
-                "commands_given": doc.commands_given
+                "commands_given": doc.commands_given,
+                "warnings": doc.warnings
             },
             "isError": false
         })

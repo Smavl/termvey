@@ -19,6 +19,20 @@
 | `fail_fast` | `--fail-fast` | false | Stop at the first non-zero exit |
 | `keep_comments` | `--keep-comments` | false | Show `# comments` from a script as typed |
 | `load_rc` | `--no-rc` | true | Source `~/.bashrc` |
+| `fence_lang` | `--fence-lang` | `console` | Language tag on the markdown console fence |
+| `split_files` | `--split-files` | false | Markdown: heredoc file writes become labeled file blocks |
+| `file_label` | `--file-label` | `**{name}**` | Label above a file block (`{name}` = file name; empty = none) |
+| `prompt_newline` | `--prompt-newline` | false | Next prompt on a new line when output lacked one |
+| | `--strict` | false | CLI: exit 3 when there are redaction warnings |
+
+Masks find IPv4 and email values anywhere, including inside URLs
+(`http://10.0.0.1:8080/`), after escapes (`ip=127.0.0.1\n`) and glued to
+other text (`host:10.0.0.9`, `me@10.0.0.8`).
+
+After redaction termvey re-checks the result and reports `warnings`
+(stderr on the CLI; `warnings` in json/tokens and MCP `structuredContent`):
+a replacement that still matches, a value of a masked kind still visible,
+or the directory hidden from the prompt appearing in a command or output.
 
 Transforms run in this order: prompt path, mask, then replacements, so a
 `replace` always has the last word.
@@ -41,6 +55,12 @@ replace = [{ from = "/home/alice", to = "/home/user" }, { from = "alice-laptop",
 mask = ["ipv4"]
 mask_with = "x.x.x.x"
 
+[render]
+fence_lang = "console"
+split_files = true
+file_label = "**{name}**"
+prompt_newline = false
+
 [session]
 cols = 100
 rows = 30
@@ -55,8 +75,10 @@ load_rc = true
   output itself contains backticks).
 - `ansi`: colors as SGR escape codes; each line starts and ends reset.
 - `json`: `steps[]` with `index`, `prompt`, `command`, `output`,
-  `exit_code` (null if the shell exited), `timed_out`; plus `stop_reason`
-  (`shell_exited`, `fail_fast` or null), `commands_given`, `transcript`.
+  `exit_code` (null if the shell exited), `timed_out`, and `file`
+  (`name`, `lang`, `content`) for heredoc file writes; plus `stop_reason`
+  (`shell_exited`, `fail_fast` or null), `commands_given`, `warnings`,
+  `transcript`.
 - `tokens`: the full document. `lines[]`, each with `text`, `spans[]`
   (`text`, `role`: `prompt|command|continuation|output`, `step`, `style`:
   `fg`/`bg` as a palette index or `[r,g,b]`, `bold`, `dim`, `italic`,

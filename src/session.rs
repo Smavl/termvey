@@ -15,6 +15,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+/// Put in place of `\w`/`\W` when the path is hidden; the PromptPath
+/// transform turns it into the placeholder and tidies the separator.
+/// Plain ASCII without `\` or `$`, so `${PS1@P}` leaves it alone.
+pub const PATH_SENTINEL: &str = "@@TVEY_PATH@@";
+
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -88,7 +93,6 @@ set +o history
 stty -echo 2>/dev/null
 __termvey_n={nonce}
 __termvey_path={path}
-__termvey_ph={ph}
 __termvey_prompt() {{
   local __termvey_rc=$1 __termvey_c __termvey_p __termvey_p2
   PS1=$__termvey_ps1
@@ -98,7 +102,7 @@ __termvey_prompt() {{
   __termvey_p=$PS1
   PS1=''
   case $__termvey_path in
-    hide) __termvey_p=${{__termvey_p//\\w/"$__termvey_ph"}}; __termvey_p=${{__termvey_p//\\W/"$__termvey_ph"}} ;;
+    hide) __termvey_p=${{__termvey_p//\\w/{sentinel}}}; __termvey_p=${{__termvey_p//\\W/{sentinel}}} ;;
     basename) __termvey_p=${{__termvey_p//\\w/\\W}} ;;
   esac
   __termvey_p2=${{__termvey_ps2@P}}
@@ -113,7 +117,7 @@ printf '\036TVEY%s:R\037' "$__termvey_n"
 "#,
         nonce = shell_quote(nonce),
         path = shell_quote(path),
-        ph = shell_quote(&s.path_placeholder),
+        sentinel = PATH_SENTINEL,
     )
 }
 

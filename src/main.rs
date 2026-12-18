@@ -95,6 +95,27 @@ struct Cli {
     #[arg(long)]
     fail_fast: bool,
 
+    /// Language tag on the markdown console fence (default: console).
+    #[arg(long, value_name = "LANG")]
+    fence_lang: Option<String>,
+
+    /// Markdown: show heredoc file writes (cat > f.yaml <<EOF) as separate
+    /// labeled file blocks between the console blocks.
+    #[arg(long)]
+    split_files: bool,
+
+    /// Label above each file block; {name} is the file name (default: **{name}**).
+    #[arg(long, value_name = "TEXT")]
+    file_label: Option<String>,
+
+    /// Start the next prompt on a new line when output didn't end with one.
+    #[arg(long)]
+    prompt_newline: bool,
+
+    /// Exit with status 3 if redaction did not fully take (see warnings).
+    #[arg(long)]
+    strict: bool,
+
     /// Config file (default: ~/.config/termvey/config.toml if it exists).
     #[arg(long, value_name = "FILE", global = true)]
     config: Option<PathBuf>,
@@ -150,6 +171,18 @@ fn settings(cli: &Cli) -> Result<Settings> {
     }
     if cli.fail_fast {
         s.fail_fast = true
+    }
+    if let Some(v) = &cli.fence_lang {
+        s.fence_lang = v.clone()
+    }
+    if cli.split_files {
+        s.split_files = true
+    }
+    if let Some(v) = &cli.file_label {
+        s.file_label = v.clone()
+    }
+    if cli.prompt_newline {
+        s.prompt_newline = true
     }
     s.finalize();
     Ok(s)
@@ -210,10 +243,16 @@ fn main() -> Result<()> {
         None => {}
     }
 
-    let text = render::render(&doc, s.format);
+    let text = render::render(&doc, &s);
     match &cli.output {
         Some(p) => std::fs::write(p, text).with_context(|| format!("writing {}", p.display()))?,
         None => std::io::stdout().write_all(text.as_bytes())?,
+    }
+    for w in &doc.warnings {
+        eprintln!("termvey: warning: {w}");
+    }
+    if cli.strict && !doc.warnings.is_empty() {
+        std::process::exit(3);
     }
     Ok(())
 }

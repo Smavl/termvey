@@ -134,7 +134,38 @@ fn pieces(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
     atom(text, a, end, out);
 }
 
-fn atom(text: &str, mut start: usize, mut end: usize, out: &mut Vec<Token>) {
+/// An atom may still hold backslash escapes (`\n` from a printf format)
+/// and values glued to other text (`host:10.0.0.1`). Split those out,
+/// then classify what is left.
+fn atom(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
+    let piece = &text[start..end];
+    let mut special: Vec<(TokenKind, Range<usize>)> = Vec::new();
+    let mut it = piece.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if c == '\\' {
+            let w = it.next().map_or(1, |(_, n)| 1 + n.len_utf8());
+            special.push((TokenKind::Punct, start + i..start + i + w));
+        }
+    }
+    special.extend(
+        scan_sensitive(piece)
+            .into_iter()
+            .map(|(k, r)| (k, start + r.start..start + r.end)),
+    );
+    special.sort_by_key(|(_, r)| r.start);
+    let mut pos = start;
+    for (kind, r) in special {
+        if r.start < pos {
+            continue;
+        }
+        plain_atom(text, pos, r.start, out);
+        push(out, kind, text, r.start, r.end);
+        pos = r.end;
+    }
+    plain_atom(text, pos, end, out);
+}
+
+fn plain_atom(text: &str, mut start: usize, mut end: usize, out: &mut Vec<Token>) {
     let lead = start;
     while start < end && text[start..].starts_with(':') {
         start += 1;
@@ -185,6 +216,100 @@ fn classify(s: &str) -> TokenKind {
     TokenKind::Word
 }
 
+fn boundary_before(b: &[u8], i: usize) -> bool {
+    if i == 0 {
+        return true;
+    }
+    let p = b[i - 1];
+    if p.is_ascii_digit() || p == b'.' {
+        return false;
+    }
+    if p.is_ascii_alphabetic() {
+        // `\n127.0.0.1`: the letter belongs to an escape, not to a word
+        return i >= 2 && b[i - 2] == b'\\';
+    }
+    true
+}
+
+/// End of a dotted quad (with optional `:port` or `/cidr`) starting at `i`.
+fn ipv4_at(b: &[u8], i: usize) -> Option<usize> {
+    let mut j = i;
+    for part in 0..4 {
+        let s = j;
+        while j < b.len() && b[j].is_ascii_digit() && j - s < 3 {
+            j += 1;
+        }
+        if j == s || (j < b.len() && b[j].is_ascii_digit()) {
+            return None;
+        }
+        let n: u16 = std::str::from_utf8(&b[s..j]).ok()?.parse().ok()?;
+        if n > 255 {
+            return None;
+        }
+        if part < 3 {
+            if j < b.len() && b[j] == b'.' {
+                j += 1;
+            } else {
+                return None;
+            }
+        }
+    }
+    if j + 1 < b.len() && b[j] == b'.' && b[j + 1].is_ascii_digit() {
+        return None; // 1.2.3.4.5 is not an address
+    }
+    if j + 1 < b.len() && (b[j] == b':' || b[j] == b'/') && b[j + 1].is_ascii_digit() {
+        let mut k = j + 1;
+        while k < b.len() && b[k].is_ascii_digit() {
+            k += 1;
+        }
+        let len = k - j - 1;
+        if (b[j] == b':' && len <= 5) || (b[j] == b'/' && len <= 2) {
+            j = k;
+        }
+    }
+    Some(j)
+}
+
+/// IPv4 addresses and emails anywhere in `text`, even glued to other text:
+/// `ip=127.0.0.1\n`, `host:10.0.0.9`, `http://10.0.0.1:8080/`, `me@10.0.0.8`.
+/// Byte ranges into `text`, sorted by start.
+pub fn scan_sensitive(text: &str) -> Vec<(TokenKind, Range<usize>)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() && boundary_before(b, i)
+            && let Some(end) = ipv4_at(b, i) {
+                out.push((TokenKind::Ipv4, i..end));
+                i = end;
+                continue;
+            }
+        i += 1;
+    }
+    let local = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
+    for (k, _) in text.match_indices('@') {
+        let mut l = k;
+        while l > 0 && local(b[l - 1]) && !(l >= 2 && b[l - 2] == b'\\') {
+            l -= 1;
+        }
+        while l < k && b[l] == b'.' {
+            l += 1;
+        }
+        let mut r = k + 1;
+        while r < b.len() && (b[r].is_ascii_alphanumeric() || b[r] == b'.' || b[r] == b'-') {
+            r += 1;
+        }
+        while r > k + 1 && matches!(b[r - 1], b'.' | b'-') {
+            r -= 1;
+        }
+        if l < k && is_email(&text[l..r]) {
+            out.push((TokenKind::Email, l..r));
+        }
+    }
+    out.sort_by_key(|(_, r)| r.start);
+    out
+}
+
 fn is_email(s: &str) -> bool {
     let Some((local, domain)) = s.split_once('@') else {
         return false;
@@ -199,6 +324,10 @@ fn is_email(s: &str) -> bool {
         && domain
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && domain
+            .rsplit('.')
+            .next()
+            .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
 fn is_ipv4(s: &str) -> bool {
@@ -258,6 +387,31 @@ mod tests {
                 (Punct, "=".into()),
                 (Email, "bob@example.com".into()),
                 (Number, "42".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn embedded_values() {
+        let found = |t: &str| -> Vec<String> {
+            scan_sensitive(t).into_iter().map(|(_, r)| t[r].to_string()).collect()
+        };
+        assert_eq!(found(r"printf 'ip=127.0.0.1\n'"), ["127.0.0.1"]);
+        assert_eq!(found("host:10.0.0.9 me@10.0.0.8"), ["10.0.0.9", "10.0.0.8"]);
+        assert_eq!(found("curl http://10.13.37.1:8080/x"), ["10.13.37.1:8080"]);
+        assert_eq!(found(r"\nbob@example.com v1.2.3.4 1.2.3.4.5 300.1.1.1"), ["bob@example.com"]);
+        assert_eq!(found("net 10.0.0.0/24 ok"), ["10.0.0.0/24"]);
+        use TokenKind::*;
+        assert_eq!(
+            kinds(r"printf 'ip=127.0.0.1\n'"),
+            vec![
+                (Word, "printf".into()),
+                (Punct, "'".into()),
+                (Word, "ip".into()),
+                (Punct, "=".into()),
+                (Ipv4, "127.0.0.1".into()),
+                (Punct, r"\n".into()),
+                (Punct, "'".into()),
             ]
         );
     }

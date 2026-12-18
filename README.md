@@ -44,7 +44,19 @@ shown as one command, with your `PS2` (`> `) on the continuation lines.
 | `--replace FROM=TO` | Literal replacement in prompt, commands and output (repeatable) |
 | `--mask KIND`, `--mask-with TEXT` | Mask every `ipv4`, `email`, `url`, `path`, ... token in commands and output |
 | `--cwd`, `--cols`, `--rows`, `--timeout` | Session setup (timeout sends Ctrl-C) |
+| `--split-files`, `--file-label TEXT` | Markdown: heredoc payloads (`cat > p.yaml <<EOF`) as labeled `yaml`/`json`/`python`/... file blocks |
+| `--fence-lang LANG` | Language tag on the console fence (default `console`) |
+| `--prompt-newline` | Next prompt on its own line when output had no trailing newline |
+| `--strict` | Exit 3 if redaction did not fully take |
 | `--final-prompt`, `--fail-fast`, `--keep-comments`, `--no-rc`, `-o FILE` | |
+
+After redaction termvey checks its own result and warns when something you
+asked to hide is still visible, for example the directory hidden from the
+prompt but printed by `pwd`.
+
+For clean output, ask tools for plain progress the way you would for a
+writeup: `docker compose --progress plain up -d`, `npm --no-progress`,
+`curl -sS`, `wget -nv`.
 
 Defaults can live in `~/.config/termvey/config.toml`; see
 [`skills/termvey/references/options.md`](skills/termvey/references/options.md)
@@ -127,3 +139,5 @@ does the edit and keeps styles and roles intact.
   redirect it to a file.
 - `--replace` matches within one line.
 - Bash only for now; the shell-specific part is `src/session.rs`.
+- It runs real commands with your shell configuration. When an agent drives
+  it, review the commands, use a scratch directory and keep timeouts on.

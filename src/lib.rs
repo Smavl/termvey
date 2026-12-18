@@ -8,6 +8,7 @@
 
 pub mod config;
 pub mod doc;
+pub mod files;
 pub mod mcp;
 pub mod render;
 pub mod screen;
@@ -53,7 +54,7 @@ pub fn run(
     let last = sess.current_prompt().cloned();
     drop(sess);
 
-    let mut doc = build(&steps, last.as_ref(), settings.final_prompt);
+    let mut doc = build(&steps, last.as_ref(), settings.final_prompt, settings.prompt_newline);
     doc.stop_reason = stop;
     doc.commands_given = commands.len();
     redact(&mut doc, settings);
@@ -69,6 +70,7 @@ pub fn redact(doc: &mut Document, settings: &Settings) {
     for i in 0..doc.steps.len() {
         doc.steps[i].command = render::role_text(doc, i, Role::Command);
     }
+    doc.warnings = transform::leaks(doc, settings);
 }
 
 /// Feed raw steps through the emulator as one terminal stream, tagging
@@ -77,6 +79,7 @@ pub fn build(
     steps: &[session::Step],
     last: Option<&session::Prompt>,
     final_prompt: bool,
+    prompt_newline: bool,
 ) -> Document {
     let mut scr = screen::Screen::new();
     let mut prompts = Vec::new();
@@ -96,6 +99,10 @@ pub fn build(
         scr.feed("\n");
         scr.set_context(Role::Output, i);
         scr.feed(&st.output);
+        if prompt_newline && !scr.at_line_start() && i + 1 < steps.len() + usize::from(final_prompt) {
+            // advisory-friendly: the next prompt starts on its own line
+            scr.feed("\r\n");
+        }
     }
     let with_prompt = final_prompt && last.is_some();
     if let Some(p) = last.filter(|_| with_prompt) {
@@ -122,13 +129,14 @@ pub fn build(
         trailing_newline,
         stop_reason: None,
         commands_given: steps.len(),
+        warnings: Vec::new(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Format, PathStyle};
+    use crate::config::PathStyle;
     use crate::session::{Prompt, Step};
     use crate::tokens::TokenKind;
 
@@ -160,7 +168,7 @@ mod tests {
 
     fn finish(s: &Settings) -> Document {
         let (steps, last) = sample();
-        let mut doc = build(&steps, Some(&last), s.final_prompt);
+        let mut doc = build(&steps, Some(&last), s.final_prompt, false);
         redact(&mut doc, s);
         doc
     }
@@ -185,13 +193,13 @@ mod tests {
         };
         let doc = finish(&s);
         let t = render::plain(&doc);
-        assert!(t.starts_with("u@h  $ curl -s X\nhello from X\n"), "{t}");
-        assert!(t.ends_with("u@h  $ "), "{t}");
+        assert!(t.starts_with("u@h $ curl -s X\nhello from X\n"), "{t}");
+        assert!(t.ends_with("u@h $ "), "{t}");
         // structured views must not keep the unredacted command
         assert_eq!(doc.steps[0].command, "curl -s X");
         assert_eq!(render::steps(&doc)[0].command, "curl -s X");
         // color survives redaction
-        assert!(render::render(&doc, Format::Ansi).contains("\x1b[0;1mhello"));
+        assert!(render::ansi(&doc).contains("\x1b[0;1mhello"));
     }
 
     #[test]
@@ -199,7 +207,7 @@ mod tests {
         let (mut steps, last) = sample();
         steps[0].output = "a\r\n\r\nb\r\n".into();
         steps[1].command = "cat <<E\n\nE".into();
-        let doc = build(&steps, Some(&last), false);
+        let doc = build(&steps, Some(&last), false, false);
         let v = render::steps(&doc);
         assert_eq!(v[0].output, "a\n\nb\n");
         assert_eq!(v[1].command, "cat <<E\n\nE");

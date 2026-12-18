@@ -44,6 +44,11 @@ impl Screen {
         }
     }
 
+    /// True when nothing has been written on the current line yet.
+    pub fn at_line_start(&self) -> bool {
+        self.row.is_empty()
+    }
+
     /// Tag everything written from now on.
     pub fn set_context(&mut self, role: Role, step: usize) {
         self.role = role;

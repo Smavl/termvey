@@ -364,6 +364,8 @@ pub struct Document {
     pub stop_reason: Option<StopReason>,
     /// How many commands were given (more than `steps.len()` if stopped early).
     pub commands_given: usize,
+    /// Redaction that did not fully take (see `transform::leaks`).
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]

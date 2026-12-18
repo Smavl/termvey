@@ -49,6 +49,14 @@ pub struct Settings {
     pub keep_comments: bool,
     pub final_prompt: bool,
     pub fail_fast: bool,
+    /// Language tag on the console fence in markdown.
+    pub fence_lang: String,
+    /// Markdown: show heredoc file writes as their own labeled file blocks.
+    pub split_files: bool,
+    /// Label above a file block; `{name}` is the file name. Empty: no label.
+    pub file_label: String,
+    /// Start the next prompt on a new line when output didn't end with one.
+    pub prompt_newline: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +76,10 @@ impl Default for Settings {
             keep_comments: false,
             final_prompt: false,
             fail_fast: false,
+            fence_lang: "console".to_string(),
+            split_files: false,
+            file_label: "**{name}**".to_string(),
+            prompt_newline: false,
         }
     }
 }
@@ -92,6 +104,16 @@ pub struct FileConfig {
     pub prompt: PromptConfig,
     pub redact: RedactConfig,
     pub session: SessionConfig,
+    pub render: RenderConfig,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RenderConfig {
+    pub fence_lang: Option<String>,
+    pub split_files: Option<bool>,
+    pub file_label: Option<String>,
+    pub prompt_newline: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -190,6 +212,18 @@ impl FileConfig {
         }
         if let Some(v) = self.session.timeout {
             s.timeout_secs = v
+        }
+        if let Some(v) = self.render.fence_lang {
+            s.fence_lang = v
+        }
+        if let Some(v) = self.render.split_files {
+            s.split_files = v
+        }
+        if let Some(v) = self.render.file_label {
+            s.file_label = v
+        }
+        if let Some(v) = self.render.prompt_newline {
+            s.prompt_newline = v
         }
         if let Some(v) = self.session.load_rc {
             s.load_rc = v

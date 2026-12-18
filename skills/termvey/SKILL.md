@@ -57,14 +57,24 @@ See `references/options.md` for every option, the config file and the
    | Only the directory name | `path: "basename"` |
    | Neutral username/hostname | `replace: [{"from": "alice", "to": "user"}, {"from": "alice-laptop", "to": "box"}]` |
    | Hide a token or key | `replace: [{"from": "<the secret>", "to": "<TOKEN>"}]` |
-   | Hide every IPv4/email/URL in commands and output | `mask: ["ipv4"]`, `mask_with: "x.x.x.x"` |
+   | Hide every IPv4/email/URL, even inside URLs or `ip=…\n` | `mask: ["ipv4"]`, `mask_with: "x.x.x.x"` |
 
-   Replacements apply to prompt, commands and output alike. `path` only
-   changes the prompt. A `pwd` or an absolute path in the output still shows
-   it, so add a `replace` for the home directory when that matters.
+   Replacements and masks apply to prompt, commands and output alike.
+   `path` only changes the prompt (`[me@box:~/x]$` becomes `[me@box]$`). A
+   `pwd` or an absolute path in the output still shows it, so add a
+   `replace` for that directory when that matters.
 
-3. **Check the run.** Look at `structuredContent.steps` (or `-f json`):
-   exit codes, `timed_out`, `stop_reason`. If a step failed when it
+   For the report layout: `split_files: true` turns heredoc payloads
+   (`cat > payload.yaml <<'EOF' … EOF`) into their own labeled `yaml`,
+   `json`, `python`, ... blocks between the console blocks. `fence_lang`
+   sets the console fence's language tag. `prompt_newline: true` puts the
+   next prompt on its own line after output with no trailing newline.
+
+3. **Check the run.** Look at `structuredContent` (or `-f json`):
+   `warnings` first. A non-empty list means something you asked to hide
+   is still visible (e.g. the hidden directory printed by `pwd`). Fix it
+   with another `replace` or `mask` and rerun before anything is published.
+   Then exit codes, `timed_out`, `stop_reason`. If a step failed when it
    shouldn't have, fix the commands and run the whole sequence again. A
    reproduction whose step 3 says `Connection refused` is a broken PoC.
    Failure is fine when it is the point (e.g. `401` before the bypass,
@@ -89,10 +99,18 @@ See `references/options.md` for every option, the config file and the
 - **Keep output readable.** Trim huge responses the way a person would
   (`| head`, `curl -s ... | jq .user`). Raise `timeout_secs` for slow
   steps; set `cols` if wide output wraps badly.
+- **Ask tools for plain progress.** In a real terminal, spinners and
+  live progress bars leave noise even after termvey collapses carriage
+  returns. Prefer the plain mode a person would also pick for a writeup:
+  `docker compose --progress plain up -d`, `docker build --progress plain`,
+  `pip install -q`, `npm --no-progress`, `curl -sS`, `wget -nv`,
+  `apt-get -qq`.
 - **Secrets show up as typed.** Anything in a command, including an
   `export TOKEN=...`, appears in the transcript. Replace it with `replace`.
 - **Real execution.** These commands run on the user's machine with their
-  privileges. Only run what the user asked for, against systems they are
+  privileges and their shell configuration. Review the commands before
+  running them, work in a scratch directory (`cwd`), keep `timeout_secs`
+  sensible, only run what the user asked for against systems they are
   authorized to test, and confirm before anything destructive.
 
 ## Example
