@@ -13,22 +13,35 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
+      - name: Newer bash on macOS (system bash is 3.2)
+        if: runner.os == 'macOS'
+        run: brew install bash && echo "TERMVEY_TEST_BASH=$(brew --prefix)/bin/bash" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Lint
         run: cargo clippy --all-targets -- -D warnings
-      - name: Test
+      - name: Test (unit + end-to-end against real bash)
         run: cargo test
-      - name: Newer bash on macOS (system bash is 3.2)
-        if: runner.os == 'macOS'
-        run: brew install bash && echo "TERMVEY_TEST_BASH=$(brew --prefix)/bin/bash" >> "$GITHUB_ENV"
-      - name: End-to-end smoke test
+      - name: CLI smoke test
         run: |
           out=$(cargo run -q -- --bash "${TERMVEY_TEST_BASH:-bash}" --no-rc --no-path -f json \
                 -c 'cd /tmp' -c 'echo hello 10.0.0.1' --mask ipv4)
           echo "$out"
           echo "$out" | grep -q '"exit_code": 0'
           echo "$out" | grep -q 'hello \[REDACTED\]'
+
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: One version everywhere
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "Cargo.toml: $v"
+          for f in .claude-plugin/plugin.json gemini-extension.json; do
+            jq -e --arg v "$v" '.version == $v' "$f" >/dev/null || { echo "::error file=$f::version is not $v"; exit 1; }
+          done
+          grep -q "version: \"$v\"" skills/termvey/SKILL.md || { echo "::error file=skills/termvey/SKILL.md::metadata.version is not $v"; exit 1; }

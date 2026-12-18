@@ -157,7 +157,8 @@ screen   ── terminal emulator: \r, \b, tabs, erase-line, SGR → Style
    ▼         output) and step
 doc      ── Document: lines of Spans {text, role, step, style}
    │
-transform── PromptPath, Mask (by token kind), Replace … edit the Document
+transform── PromptPath, Mask (by token kind), Replace … edit the Document,
+   │         then a leak check reports anything still visible
    │
 render   ── plain | ansi | markdown | json | tokens
 ```
@@ -171,11 +172,17 @@ does the edit and keeps styles and roles intact.
 
 ## How the capture works, and limits
 
+- Settings come from one `Overrides` type, whether they arrive from the
+  config file, CLI flags or MCP arguments, so an option is defined once.
 - Bash starts with a generated rcfile: it sources `~/.bashrc`, saves your
   `PS1`/`PS2`/`PROMPT_COMMAND`, then turns off its own prompt, echo and
   history (your history file is not touched). After each command it expands
   your prompt with `${PS1@P}` (bash 4.4+), with `$?` set, so prompts that
   show exit status, git branch or starship modules render as they do for you.
+- The shell behaves like yours between commands: `$?` holds the previous
+  status, `PS1` changes (`source venv/bin/activate`) show up in the next
+  prompt, and every marker frame names its command, so a program that
+  handles Ctrl-C can't shift output onto the wrong step.
 - Commands read stdin from `/dev/null`, so nothing can hang on input.
   Programs that read `/dev/tty` directly (e.g. `sudo` password prompts) hit
   the timeout and get Ctrl-C.

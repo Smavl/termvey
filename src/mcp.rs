@@ -6,15 +6,13 @@
 //! `notifications/progress` after each command when the client sends a
 //! progress token.
 
-use crate::config::{Format, PathStyle, Replacement, Settings};
+use crate::config::{Format, Overrides, Settings};
 use crate::doc::Document;
-use crate::tokens::TokenKind;
 use crate::{render, script};
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
 
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -25,87 +23,16 @@ blocks and output by hand. Each call is a fresh shell: put setup (cd, export, st
 the same call. Commands read stdin from /dev/null and get Ctrl-C after timeout_secs. Paste the \
 returned transcript unchanged; to redact, rerun with path / replace / mask instead of editing it.";
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Opts {
-    format: Option<Format>,
-    path: Option<PathStyle>,
-    path_placeholder: Option<String>,
-    replace: Option<Vec<Replacement>>,
-    mask: Option<Vec<TokenKind>>,
-    mask_with: Option<String>,
-    cwd: Option<PathBuf>,
-    timeout_secs: Option<f64>,
-    cols: Option<u16>,
-    rows: Option<u16>,
-    final_prompt: Option<bool>,
-    fail_fast: Option<bool>,
-    keep_comments: Option<bool>,
-    load_rc: Option<bool>,
-    fence_lang: Option<String>,
-    split_files: Option<bool>,
-    file_label: Option<String>,
-    prompt_newline: Option<bool>,
-}
-
-impl Opts {
-    fn settings(self, base: &Settings) -> Settings {
-        let mut s = base.clone();
-        s.format = self.format.unwrap_or(Format::Markdown);
-        if let Some(v) = self.path {
-            s.path = v
-        }
-        if let Some(v) = self.path_placeholder {
-            s.path_placeholder = v
-        }
-        if let Some(v) = self.replace {
-            s.replace.extend(v.into_iter().map(|r| (r.from, r.to)))
-        }
-        if let Some(v) = self.mask {
-            s.mask.extend(v)
-        }
-        if let Some(v) = self.mask_with {
-            s.mask_with = v
-        }
-        if let Some(v) = self.cwd {
-            s.cwd = Some(v)
-        }
-        if let Some(v) = self.timeout_secs {
-            s.timeout_secs = v
-        }
-        if let Some(v) = self.cols {
-            s.cols = v
-        }
-        if let Some(v) = self.rows {
-            s.rows = v
-        }
-        if let Some(v) = self.final_prompt {
-            s.final_prompt = v
-        }
-        if let Some(v) = self.fail_fast {
-            s.fail_fast = v
-        }
-        if let Some(v) = self.keep_comments {
-            s.keep_comments = v
-        }
-        if let Some(v) = self.load_rc {
-            s.load_rc = v
-        }
-        if let Some(v) = self.fence_lang {
-            s.fence_lang = v
-        }
-        if let Some(v) = self.split_files {
-            s.split_files = v
-        }
-        if let Some(v) = self.file_label {
-            s.file_label = v
-        }
-        if let Some(v) = self.prompt_newline {
-            s.prompt_newline = v
-        }
-        s.finalize();
-        s
+/// Per-call settings: the shared override type on top of the config file.
+/// Markdown is the default format here, since agents paste into reports.
+fn call_settings(o: Overrides, base: &Settings) -> Settings {
+    let mut s = base.clone();
+    let format_given = o.format.is_some();
+    o.apply(&mut s);
+    if !format_given {
+        s.format = Format::Markdown;
     }
+    s
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -114,7 +41,7 @@ struct RunArgs {
     commands: Option<Vec<String>>,
     script: Option<String>,
     #[serde(flatten)]
-    opts: Opts,
+    opts: Overrides,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -431,7 +358,7 @@ impl Server {
         match name {
             "run_transcript" => Ok(self.run_transcript(args, token, out)),
             "preview_prompt" => Ok(self.preview_prompt(args)),
-            "split_script" => Ok(split_script(args)),
+            "split_script" => Ok(split_script(args, &self.base.bash)),
             other => Err(RpcError::new(-32602, format!("unknown tool: {other}"))),
         }
     }
@@ -441,10 +368,10 @@ impl Server {
             Ok(a) => a,
             Err(e) => return tool_error(format!("invalid arguments: {e}")),
         };
-        let s = args.opts.settings(&self.base);
+        let s = call_settings(args.opts, &self.base);
         let commands = match (args.commands, args.script) {
             (Some(c), None) if !c.is_empty() => c,
-            (None, Some(src)) => match script::split(&src, s.keep_comments) {
+            (None, Some(src)) => match script::split(&src, s.keep_comments, &s.bash) {
                 Ok(c) if !c.is_empty() => c,
                 Ok(_) => return tool_error("the script contains no commands"),
                 Err(e) => return tool_error(e),
@@ -484,11 +411,11 @@ impl Server {
     }
 
     fn preview_prompt(&self, args: Value) -> Value {
-        let opts: Opts = match serde_json::from_value(args) {
+        let opts: Overrides = match serde_json::from_value(args) {
             Ok(a) => a,
             Err(e) => return tool_error(format!("invalid arguments: {e}")),
         };
-        let mut s = opts.settings(&self.base);
+        let mut s = call_settings(opts, &self.base);
         s.final_prompt = true;
         let doc = match crate::run(&s, &[], |_, _, _| {}) {
             Ok(d) => d,
@@ -508,12 +435,12 @@ impl Server {
     }
 }
 
-fn split_script(args: Value) -> Value {
+fn split_script(args: Value, bash: &str) -> Value {
     let args: SplitArgs = match serde_json::from_value(args) {
         Ok(a) => a,
         Err(e) => return tool_error(format!("invalid arguments: {e}")),
     };
-    match script::split(&args.script, args.keep_comments) {
+    match script::split(&args.script, args.keep_comments, bash) {
         Ok(cmds) => {
             let text = cmds
                 .iter()

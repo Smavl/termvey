@@ -93,7 +93,13 @@ impl Settings {
     /// path and its parent directory both get replaced sensibly.
     pub fn finalize(&mut self) {
         self.replace.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
-        self.mask.dedup();
+        self.replace.dedup();
+        let mut seen = Vec::new();
+        self.mask.retain(|k| {
+            let new = !seen.contains(k);
+            seen.push(*k);
+            new
+        });
     }
 }
 
@@ -182,60 +188,97 @@ impl FileConfig {
     }
 
     pub fn apply(self, s: &mut Settings) {
-        if let Some(v) = self.format {
-            s.format = v
+        self.into_overrides().apply(s);
+    }
+
+    /// The file's nested layout, flattened to the one override type that
+    /// the CLI and the MCP server use too.
+    pub fn into_overrides(self) -> Overrides {
+        Overrides {
+            format: self.format,
+            final_prompt: self.final_prompt,
+            fail_fast: self.fail_fast,
+            keep_comments: self.keep_comments,
+            path: self.prompt.path,
+            path_placeholder: self.prompt.path_placeholder,
+            replace: Some(self.redact.replace),
+            mask: Some(self.redact.mask),
+            mask_with: self.redact.mask_with,
+            cwd: self.session.cwd,
+            cols: self.session.cols,
+            rows: self.session.rows,
+            timeout_secs: self.session.timeout,
+            load_rc: self.session.load_rc,
+            bash: self.session.bash,
+            fence_lang: self.render.fence_lang,
+            split_files: self.render.split_files,
+            file_label: self.render.file_label,
+            prompt_newline: self.render.prompt_newline,
         }
-        if let Some(v) = self.final_prompt {
-            s.final_prompt = v
+    }
+}
+
+/// Every setting as an optional override. The config file, CLI flags and
+/// MCP tool arguments all become one of these, so an option is defined
+/// once. `replace` and `mask` add to what is already set; the rest replace.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct Overrides {
+    pub format: Option<Format>,
+    pub path: Option<PathStyle>,
+    pub path_placeholder: Option<String>,
+    pub replace: Option<Vec<Replacement>>,
+    pub mask: Option<Vec<TokenKind>>,
+    pub mask_with: Option<String>,
+    pub cwd: Option<PathBuf>,
+    pub cols: Option<u16>,
+    pub rows: Option<u16>,
+    pub timeout_secs: Option<f64>,
+    pub load_rc: Option<bool>,
+    pub bash: Option<String>,
+    pub keep_comments: Option<bool>,
+    pub final_prompt: Option<bool>,
+    pub fail_fast: Option<bool>,
+    pub fence_lang: Option<String>,
+    pub split_files: Option<bool>,
+    pub file_label: Option<String>,
+    pub prompt_newline: Option<bool>,
+}
+
+impl Overrides {
+    pub fn apply(self, s: &mut Settings) {
+        macro_rules! set {
+            ($($f:ident),*) => { $( if let Some(v) = self.$f { s.$f = v; } )* };
         }
-        if let Some(v) = self.fail_fast {
-            s.fail_fast = v
+        set!(
+            format,
+            path,
+            path_placeholder,
+            mask_with,
+            cols,
+            rows,
+            timeout_secs,
+            load_rc,
+            bash,
+            keep_comments,
+            final_prompt,
+            fail_fast,
+            fence_lang,
+            split_files,
+            file_label,
+            prompt_newline
+        );
+        if let Some(v) = self.cwd {
+            s.cwd = Some(v);
         }
-        if let Some(v) = self.keep_comments {
-            s.keep_comments = v
-        }
-        if let Some(v) = self.prompt.path {
-            s.path = v
-        }
-        if let Some(v) = self.prompt.path_placeholder {
-            s.path_placeholder = v
-        }
-        s.replace
-            .extend(self.redact.replace.into_iter().map(|r| (r.from, r.to)));
-        s.mask.extend(self.redact.mask);
-        if let Some(v) = self.redact.mask_with {
-            s.mask_with = v
-        }
-        if let Some(v) = self.session.cwd {
-            s.cwd = Some(v)
-        }
-        if let Some(v) = self.session.cols {
-            s.cols = v
-        }
-        if let Some(v) = self.session.rows {
-            s.rows = v
-        }
-        if let Some(v) = self.session.timeout {
-            s.timeout_secs = v
-        }
-        if let Some(v) = self.render.fence_lang {
-            s.fence_lang = v
-        }
-        if let Some(v) = self.render.split_files {
-            s.split_files = v
-        }
-        if let Some(v) = self.render.file_label {
-            s.file_label = v
-        }
-        if let Some(v) = self.render.prompt_newline {
-            s.prompt_newline = v
-        }
-        if let Some(v) = self.session.bash {
-            s.bash = v
-        }
-        if let Some(v) = self.session.load_rc {
-            s.load_rc = v
-        }
+        s.replace.extend(
+            self.replace
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| (r.from, r.to)),
+        );
+        s.mask.extend(self.mask.unwrap_or_default());
+        s.finalize();
     }
 }
 

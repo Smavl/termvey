@@ -4,8 +4,19 @@
 //! user's PS1/PS2/PROMPT_COMMAND, then silences its own prompt and echo.
 //! Each command is run with `eval`; afterwards a helper prints the exit code
 //! and the user's prompt, expanded with `${PS1@P}` exactly as bash would draw
-//! it. Those pieces are framed by markers (ASCII RS/US bytes plus a nonce),
-//! so everything else read from the terminal is the command's own output.
+//! it. Those pieces are framed by markers (ASCII RS/US bytes, a random nonce
+//! and the command's id), so everything else read from the terminal is the
+//! command's own output.
+//!
+//! Invariants the protocol keeps:
+//! - `PS1` is empty while bash waits for input (bash draws nothing itself),
+//!   but holds the user's prompt while a command runs, so `activate`-style
+//!   edits (`PS1="(venv) $PS1"`) are seen and kept.
+//! - `$?` at the start of a command is the previous command's status.
+//! - Echo is off whenever we send input, even if a command turned it on.
+//! - Every frame names its command, so a late or duplicate frame (after a
+//!   Ctrl-C that the program handled) can never be taken for the next
+//!   command's.
 
 use crate::config::{PathStyle, Settings};
 use anyhow::{Context, Result, anyhow, bail};
@@ -93,6 +104,20 @@ set +o history
 stty -echo 2>/dev/null
 __termvey_n={nonce}
 __termvey_path={path}
+__termvey_last=0
+# bash runs this right before drawing its own prompt: keep any PS1 change
+# a command made, then draw nothing (also after a Ctrl-C aborted a line)
+__termvey_hush() {{
+  [[ -n $PS1 ]] && __termvey_ps1=$PS1
+  PS1=''
+}}
+PROMPT_COMMAND=__termvey_hush
+# before each command: the user's prompt and the previous status are back
+__termvey_pre() {{
+  PS1=$__termvey_ps1
+  return "$__termvey_last"
+}}
+# $1 = status, $2 = command id
 __termvey_prompt() {{
   local __termvey_rc=$1 __termvey_c __termvey_p __termvey_p2
   PS1=$__termvey_ps1
@@ -107,11 +132,15 @@ __termvey_prompt() {{
   esac
   __termvey_p2=${{__termvey_ps2@P}}
   (exit "$__termvey_rc"); __termvey_p=${{__termvey_p@P}}
-  printf '\036TVEY%s:P\037%s\037%s\037%s\037%s\036TVEY%s:E\037' "$__termvey_n" "$PWD" "$HOME" "$__termvey_p" "$__termvey_p2" "$__termvey_n"
+  printf '\036TVEY%s:P%s\037%s\037%s\037%s\037%s\036TVEY%s:E%s\037' "$__termvey_n" "$2" "$PWD" "$HOME" "$__termvey_p" "$__termvey_p2" "$__termvey_n" "$2"
 }}
+# after each command: $1 = status, $2 = command id
 __termvey_done() {{
-  printf '\036TVEY%s:D%s\037' "$__termvey_n" "$1"
-  __termvey_prompt "$1"
+  __termvey_last=$1
+  [[ -n $PS1 ]] && __termvey_ps1=$PS1
+  stty -echo 2>/dev/null
+  printf '\036TVEY%s:D%s:%s\037' "$__termvey_n" "$2" "$1"
+  __termvey_prompt "$1" "$2"
 }}
 printf '\036TVEY%s:R\037' "$__termvey_n"
 "#,
@@ -159,7 +188,13 @@ impl Session {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
-        let nonce = format!("{:x}{:x}", now.as_nanos(), std::process::id());
+        // Random per session, so program output can't forge a marker.
+        let nonce = {
+            use std::hash::BuildHasher;
+            let r = std::collections::hash_map::RandomState::new()
+                .hash_one((now.as_nanos(), std::process::id()));
+            format!("{r:016x}")
+        };
         let rc = dir.path().join("rc.bash");
         std::fs::write(&rc, rcfile(&nonce, s))?;
 
@@ -224,7 +259,7 @@ impl Session {
         };
 
         // Discard everything ~/.bashrc prints (motd, fetch tools, ...).
-        let ready = sess.marker("R");
+        let ready = sess.marker("R", 0);
         match sess.read_until(&ready, STARTUP_TIMEOUT) {
             ReadResult::Found(_) => {}
             ReadResult::Eof(out) => bail!(
@@ -235,8 +270,8 @@ impl Session {
                 "bash did not become ready. Does ~/.bashrc start another program or wait for input? Try --no-rc"
             ),
         }
-        sess.send(b"__termvey_prompt 0\n")?;
-        sess.prompt = sess.read_prompt()?;
+        sess.send(b"__termvey_prompt 0 0\n")?;
+        sess.prompt = sess.read_prompt(0)?;
         if sess.prompt.is_none() {
             bail!("bash exited before showing a prompt");
         }
@@ -254,15 +289,18 @@ impl Session {
             return Ok(None);
         };
         self.counter += 1;
-        let file = self.dir.path().join(format!("cmd-{}", self.counter));
+        let id = self.counter;
+        let file = self.dir.path().join(format!("cmd-{id}"));
         std::fs::write(&file, command)?;
         let line = format!(
-            "eval \"$(<{})\" </dev/null; __termvey_done $?\n",
+            // Read the command before __termvey_pre restores `$?`: a `$(...)`
+            // in eval's own argument would reset it.
+            "__termvey_cmd=$(<{}); __termvey_pre; eval \"$__termvey_cmd\" </dev/null; __termvey_done $? {id}\n",
             shell_quote(&file.to_string_lossy())
         );
         self.send(line.as_bytes())?;
 
-        let done = self.marker("D");
+        let done = self.marker("D", id);
         let mut timed_out = false;
         let output = match self.read_until(&done, self.timeout) {
             ReadResult::Found(o) => o,
@@ -275,7 +313,7 @@ impl Session {
                 // ask for the end marker again.
                 self.send(b"\x03")?;
                 std::thread::sleep(Duration::from_millis(300));
-                self.send(b"__termvey_done 130\n")?;
+                self.send(format!("__termvey_done 130 {id}\n").as_bytes())?;
                 match self.read_until(&done, Duration::from_secs(10)) {
                     ReadResult::Found(o) => o,
                     ReadResult::Eof(o) => return Ok(Some(self.ended(prompt, command, o, true))),
@@ -288,7 +326,18 @@ impl Session {
             ReadResult::Found(c) => String::from_utf8_lossy(&c).trim().parse::<i32>().ok(),
             _ => bail!("lost the shell while reading the exit code"),
         };
-        self.prompt = self.read_prompt()?;
+        self.prompt = self.read_prompt(id)?;
+        if timed_out {
+            // If the program handled Ctrl-C and exited normally, bash ran the
+            // rest of the line too, so our recovery frame follows the real
+            // one. Consume it so it can't leak into the next command.
+            if let ReadResult::Found(_) = self.read_until(&done, Duration::from_millis(1500)) {
+                let _ = self.read_until(b"\x1f", PROMPT_TIMEOUT);
+                if let Some(p) = self.read_prompt(id)? {
+                    self.prompt = Some(p);
+                }
+            }
+        }
 
         Ok(Some(Step {
             prompt,
@@ -310,12 +359,14 @@ impl Session {
         }
     }
 
-    fn marker(&self, kind: &str) -> Vec<u8> {
-        let mut m = format!("\x1eTVEY{}:{}", self.nonce, kind).into_bytes();
-        if kind != "D" {
-            m.push(0x1f);
+    /// `R` (ready) has no id; `D` is followed by `<status>\x1f`.
+    fn marker(&self, kind: &str, id: usize) -> Vec<u8> {
+        match kind {
+            "R" => format!("\x1eTVEY{}:R\x1f", self.nonce),
+            "D" => format!("\x1eTVEY{}:D{id}:", self.nonce),
+            _ => format!("\x1eTVEY{}:{kind}{id}\x1f", self.nonce),
         }
-        m
+        .into_bytes()
     }
 
     fn send(&mut self, bytes: &[u8]) -> Result<()> {
@@ -326,8 +377,8 @@ impl Session {
         Ok(())
     }
 
-    fn read_prompt(&mut self) -> Result<Option<Prompt>> {
-        let (p, e) = (self.marker("P"), self.marker("E"));
+    fn read_prompt(&mut self, id: usize) -> Result<Option<Prompt>> {
+        let (p, e) = (self.marker("P", id), self.marker("E", id));
         match self.read_until(&p, PROMPT_TIMEOUT) {
             ReadResult::Found(_) => {}
             ReadResult::Eof(_) => return Ok(None),
@@ -351,8 +402,11 @@ impl Session {
     /// Read until `marker`; return what came before it and consume both.
     fn read_until(&mut self, marker: &[u8], timeout: Duration) -> ReadResult {
         let deadline = Instant::now() + timeout;
+        // Only scan bytes not scanned before (plus an overlap for a marker
+        // split across reads): large outputs stay linear.
+        let mut from = 0;
         loop {
-            if let Some(pos) = find(&self.buf, marker) {
+            if let Some(pos) = find(&self.buf[from..], marker).map(|p| p + from) {
                 let before = self.buf[..pos].to_vec();
                 self.buf.drain(..pos + marker.len());
                 return ReadResult::Found(before);
@@ -360,6 +414,7 @@ impl Session {
             if self.eof {
                 return ReadResult::Eof(std::mem::take(&mut self.buf));
             }
+            from = self.buf.len().saturating_sub(marker.len() - 1);
             let left = deadline.saturating_duration_since(Instant::now());
             match self.rx.recv_timeout(left) {
                 Ok(chunk) => self.buf.extend_from_slice(&chunk),

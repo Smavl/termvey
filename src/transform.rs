@@ -213,8 +213,8 @@ pub fn leaks(doc: &Document, s: &Settings) -> Vec<String> {
     for (n, line) in doc.lines.iter().enumerate() {
         let n = n + 1;
         let text = line.text();
-        for (from, _) in &s.replace {
-            if text.contains(from.as_str()) {
+        for (from, to) in &s.replace {
+            if !to.contains(from.as_str()) && text.contains(from.as_str()) {
                 found.push(format!("line {n}: replace {from:?} still matches"));
             }
         }

@@ -8,7 +8,9 @@ use anyhow::{Context, Result};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-pub fn split(src: &str, keep_comments: bool) -> Result<Vec<String>> {
+/// `bash` is the interpreter that judges completeness; use the session's
+/// (4.4+), since bash 3.2 does not flag an unterminated heredoc.
+pub fn split(src: &str, keep_comments: bool, bash: &str) -> Result<Vec<String>> {
     let mut cmds = Vec::new();
     let mut buf = String::new();
 
@@ -25,7 +27,7 @@ pub fn split(src: &str, keep_comments: bool) -> Result<Vec<String>> {
             buf.push('\n');
         }
         buf.push_str(line);
-        if is_complete(&buf)? {
+        if is_complete(&buf, bash)? {
             cmds.push(std::mem::take(&mut buf));
         }
     }
@@ -40,11 +42,11 @@ fn ends_with_continuation(s: &str) -> bool {
     trailing % 2 == 1
 }
 
-fn is_complete(s: &str) -> Result<bool> {
+fn is_complete(s: &str, bash: &str) -> Result<bool> {
     if ends_with_continuation(s) {
         return Ok(false);
     }
-    let mut child = Command::new("bash")
+    let mut child = Command::new(bash)
         .arg("-n")
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
@@ -70,10 +72,14 @@ fn is_complete(s: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
+    fn test_bash() -> String {
+        std::env::var("TERMVEY_TEST_BASH").unwrap_or_else(|_| "bash".into())
+    }
+
     #[test]
     fn splits_and_joins() {
         let src = "#!/bin/bash\n# setup\necho a\n\nfor i in 1 2; do\n  echo $i\ndone\ncurl -s \\\n  http://x\ncat <<EOF\nhi\nEOF\necho \"multi\nline\"\n";
-        let cmds = split(src, false).unwrap();
+        let cmds = split(src, false, &test_bash()).unwrap();
         assert_eq!(
             cmds,
             vec![
@@ -88,7 +94,7 @@ mod tests {
 
     #[test]
     fn keeps_comments_when_asked() {
-        let cmds = split("# step 1\nid\n", true).unwrap();
+        let cmds = split("# step 1\nid\n", true, &test_bash()).unwrap();
         assert_eq!(cmds, vec!["# step 1", "id"]);
     }
 }

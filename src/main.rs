@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
-use termvey::config::{self, FileConfig, Format, PathStyle, Settings};
+use termvey::config::{self, FileConfig, Format, Overrides, PathStyle, Replacement, Settings};
 use termvey::doc::StopReason;
 use termvey::tokens::TokenKind;
 use termvey::{mcp, render, script};
@@ -135,63 +135,41 @@ enum Cmd {
 fn settings(cli: &Cli) -> Result<Settings> {
     let mut s = Settings::default();
     FileConfig::load_into(cli.config.as_deref(), &mut s)?;
-    if let Some(v) = cli.format {
-        s.format = v
+    let flag = |on: bool| on.then_some(true);
+    Overrides {
+        format: cli.format,
+        path: if cli.no_path {
+            Some(PathStyle::Hide)
+        } else {
+            cli.path
+        },
+        path_placeholder: cli.path_placeholder.clone(),
+        replace: Some(
+            cli.replace
+                .iter()
+                .map(|(from, to)| Replacement {
+                    from: from.clone(),
+                    to: to.clone(),
+                })
+                .collect(),
+        ),
+        mask: Some(cli.mask.clone()),
+        mask_with: cli.mask_with.clone(),
+        cwd: cli.cwd.clone(),
+        cols: cli.cols,
+        rows: cli.rows,
+        timeout_secs: cli.timeout,
+        load_rc: cli.no_rc.then_some(false),
+        bash: cli.bash.clone(),
+        keep_comments: flag(cli.keep_comments),
+        final_prompt: flag(cli.final_prompt),
+        fail_fast: flag(cli.fail_fast),
+        fence_lang: cli.fence_lang.clone(),
+        split_files: flag(cli.split_files),
+        file_label: cli.file_label.clone(),
+        prompt_newline: flag(cli.prompt_newline),
     }
-    if let Some(v) = cli.path {
-        s.path = v
-    }
-    if cli.no_path {
-        s.path = PathStyle::Hide
-    }
-    if let Some(v) = &cli.path_placeholder {
-        s.path_placeholder = v.clone()
-    }
-    s.replace.extend(cli.replace.iter().cloned());
-    s.mask.extend(cli.mask.iter().copied());
-    if let Some(v) = &cli.mask_with {
-        s.mask_with = v.clone()
-    }
-    if let Some(v) = &cli.cwd {
-        s.cwd = Some(v.clone())
-    }
-    if let Some(v) = cli.cols {
-        s.cols = v
-    }
-    if let Some(v) = cli.rows {
-        s.rows = v
-    }
-    if let Some(v) = cli.timeout {
-        s.timeout_secs = v
-    }
-    if let Some(v) = &cli.bash {
-        s.bash = v.clone()
-    }
-    if cli.no_rc {
-        s.load_rc = false
-    }
-    if cli.keep_comments {
-        s.keep_comments = true
-    }
-    if cli.final_prompt {
-        s.final_prompt = true
-    }
-    if cli.fail_fast {
-        s.fail_fast = true
-    }
-    if let Some(v) = &cli.fence_lang {
-        s.fence_lang = v.clone()
-    }
-    if cli.split_files {
-        s.split_files = true
-    }
-    if let Some(v) = &cli.file_label {
-        s.file_label = v.clone()
-    }
-    if cli.prompt_newline {
-        s.prompt_newline = true
-    }
-    s.finalize();
+    .apply(&mut s);
     Ok(s)
 }
 
@@ -215,7 +193,7 @@ fn commands(cli: &Cli, s: &Settings) -> Result<Vec<String>> {
             buf
         }
     };
-    script::split(&src, s.keep_comments)
+    script::split(&src, s.keep_comments, &s.bash)
 }
 
 fn main() -> Result<()> {
