@@ -121,12 +121,40 @@ printf '\036TVEY%s:R\037' "$__termvey_n"
     )
 }
 
+/// termvey needs `${PS1@P}`, which arrived in bash 4.4.
+pub fn check_bash(bash: &str) -> Result<()> {
+    let out = std::process::Command::new(bash)
+        .args([
+            "--norc",
+            "--noprofile",
+            "-c",
+            "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .with_context(|| {
+            format!("running {bash:?}: is bash installed? (set --bash / session.bash)")
+        })?;
+    let v = String::from_utf8_lossy(&out.stdout);
+    let mut it = v.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
+    if (major, minor) < (4, 4) {
+        bail!(
+            "{bash} is bash {major}.{minor}; termvey needs bash 4.4 or newer for prompt expansion. \
+             On macOS: `brew install bash`, then pass --bash /opt/homebrew/bin/bash \
+             (or set session.bash in ~/.config/termvey/config.toml)"
+        );
+    }
+    Ok(())
+}
+
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
 impl Session {
     pub fn start(s: &Settings) -> Result<Self> {
+        check_bash(&s.bash)?;
         let dir = tempfile::Builder::new().prefix("termvey-").tempdir()?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -144,7 +172,7 @@ impl Session {
             })
             .map_err(|e| anyhow!("opening a pty: {e}"))?;
 
-        let mut cmd = CommandBuilder::new("bash");
+        let mut cmd = CommandBuilder::new(&s.bash);
         cmd.arg("--noediting");
         cmd.arg("--rcfile");
         cmd.arg(&rc);

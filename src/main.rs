@@ -79,6 +79,10 @@ struct Cli {
     #[arg(long, value_name = "SECS")]
     timeout: Option<f64>,
 
+    /// The bash to run, 4.4 or newer (default: bash on PATH).
+    #[arg(long, value_name = "PATH")]
+    bash: Option<String>,
+
     /// Don't source ~/.bashrc (bash's default prompt is used).
     #[arg(long)]
     no_rc: bool,
@@ -159,6 +163,9 @@ fn settings(cli: &Cli) -> Result<Settings> {
     }
     if let Some(v) = cli.timeout {
         s.timeout_secs = v
+    }
+    if let Some(v) = &cli.bash {
+        s.bash = v.clone()
     }
     if cli.no_rc {
         s.load_rc = false

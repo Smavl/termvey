@@ -2,6 +2,13 @@
 name = "termvey"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Run commands in your real bash and capture the session exactly as it looked on screen, with redaction. CLI and MCP server for PoC transcripts."
+license = "MIT"
+repository = "https://github.com/Smavl/termvey"
+readme = "README.md"
+keywords = ["terminal", "transcript", "pty", "mcp", "security"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 anyhow = "1.0.105"

@@ -111,7 +111,10 @@ impl Screen {
         }
         self.row.clear();
         self.cursor = 0;
-        Line { spans, context: Some((self.role, self.step)) }
+        Line {
+            spans,
+            context: Some((self.role, self.step)),
+        }
     }
 
     fn csi(&mut self, params: &str, fin: char) {

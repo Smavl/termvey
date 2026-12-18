@@ -54,7 +54,12 @@ pub fn run(
     let last = sess.current_prompt().cloned();
     drop(sess);
 
-    let mut doc = build(&steps, last.as_ref(), settings.final_prompt, settings.prompt_newline);
+    let mut doc = build(
+        &steps,
+        last.as_ref(),
+        settings.final_prompt,
+        settings.prompt_newline,
+    );
     doc.stop_reason = stop;
     doc.commands_given = commands.len();
     redact(&mut doc, settings);
@@ -84,7 +89,10 @@ pub fn build(
     let mut scr = screen::Screen::new();
     let mut prompts = Vec::new();
     for (i, st) in steps.iter().enumerate() {
-        prompts.push(PromptInfo { pwd: st.prompt.pwd.clone(), home: st.prompt.home.clone() });
+        prompts.push(PromptInfo {
+            pwd: st.prompt.pwd.clone(),
+            home: st.prompt.home.clone(),
+        });
         scr.set_context(Role::Prompt, i);
         scr.feed(&st.prompt.ps1);
         for (j, line) in st.command.split('\n').enumerate() {
@@ -99,14 +107,18 @@ pub fn build(
         scr.feed("\n");
         scr.set_context(Role::Output, i);
         scr.feed(&st.output);
-        if prompt_newline && !scr.at_line_start() && i + 1 < steps.len() + usize::from(final_prompt) {
+        if prompt_newline && !scr.at_line_start() && i + 1 < steps.len() + usize::from(final_prompt)
+        {
             // advisory-friendly: the next prompt starts on its own line
             scr.feed("\r\n");
         }
     }
     let with_prompt = final_prompt && last.is_some();
     if let Some(p) = last.filter(|_| with_prompt) {
-        prompts.push(PromptInfo { pwd: p.pwd.clone(), home: p.home.clone() });
+        prompts.push(PromptInfo {
+            pwd: p.pwd.clone(),
+            home: p.home.clone(),
+        });
         scr.set_context(Role::Prompt, steps.len());
         scr.feed(&p.ps1);
     }

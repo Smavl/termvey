@@ -19,8 +19,14 @@ uid=1000(me) gid=1000(me) groups=1000(me),998(wheel)
 
 ## Install
 
+Needs bash 4.4 or newer (Linux has it; on macOS `brew install bash` and
+pass `--bash /opt/homebrew/bin/bash` or set `session.bash` in the config).
+
 ```sh
-cargo install --path .      # puts `termvey` in ~/.cargo/bin
+# prebuilt binary (Linux x86_64/aarch64, macOS arm64/x86_64)
+#   https://github.com/Smavl/termvey/releases → put `termvey` on your PATH
+# or from source
+cargo install --git https://github.com/Smavl/termvey
 ```
 
 ## CLI
@@ -64,36 +70,74 @@ for the file format and every option.
 
 ## For agents
 
-### Claude Code plugin (MCP server + skill)
+termvey works with any model and any agent. Two pieces, both optional:
 
-This repository is a Claude Code plugin and its own marketplace. With
-`termvey` installed on your `PATH`:
+- the **MCP server** (`termvey mcp`, stdio) with tools `run_transcript`,
+  `preview_prompt` and `split_script`, for any MCP client;
+- the **skill** (`skills/termvey/SKILL.md`, [Agent Skills](https://agentskills.io)
+  format), which teaches the agent when to use termvey, how to write
+  commands that behave in it, how to redact, and to never hand-edit the
+  result. It falls back to the CLI when no MCP server is connected.
+
+Install the `termvey` binary first (see above).
+
+### Skill, any agent
 
 ```sh
-claude plugin marketplace add /path/to/termvey
+npx skills add Smavl/termvey                 # pick agents interactively
+npx skills add Smavl/termvey -g -a codex -a gemini-cli -a cursor -a github-copilot -a opencode
+```
+
+Or copy/symlink `skills/termvey` into the agent's skills folder:
+`~/.agents/skills/` (Codex, Gemini CLI, Cursor, Copilot, OpenCode) or
+`~/.claude/skills/` (Claude Code).
+
+### MCP server, per client
+
+Claude Code (plugin: MCP server and skill together):
+
+```sh
+claude plugin marketplace add Smavl/termvey
 claude plugin install termvey@termvey
+# or the server alone:
+claude mcp add termvey -s user -- termvey mcp
 ```
 
-That gives Claude:
+Codex (`~/.codex/config.toml`, or `codex mcp add termvey -- termvey mcp`):
 
-- the **termvey MCP server** (`termvey mcp`, stdio) with tools
-  `run_transcript`, `preview_prompt` and `split_script`;
-- the **termvey skill** (`skills/termvey/SKILL.md`), which tells Claude
-  when to use termvey (any PoC or steps to reproduce), how to write commands
-  that behave in it, how to redact, and to never hand-edit the result.
-
-### Any other MCP client
-
-```sh
-claude mcp add termvey -- termvey mcp          # Claude Code, server only
+```toml
+[mcp_servers.termvey]
+command = "termvey"
+args = ["mcp"]
 ```
+
+Gemini CLI (`~/.gemini/settings.json`), or install this repo as an
+extension (`gemini extensions install https://github.com/Smavl/termvey`):
 
 ```json
 { "mcpServers": { "termvey": { "command": "termvey", "args": ["mcp"] } } }
 ```
 
-The skill is a plain `SKILL.md`, so agents that read Agent Skills can use
-`skills/termvey/` directly.
+Cursor (`~/.cursor/mcp.json`) uses the same `mcpServers` shape. VS Code /
+GitHub Copilot (`.vscode/mcp.json`):
+
+```json
+{ "servers": { "termvey": { "type": "stdio", "command": "termvey", "args": ["mcp"] } } }
+```
+
+OpenCode (`opencode.json`):
+
+```json
+{ "mcp": { "termvey": { "type": "local", "command": ["termvey", "mcp"] } } }
+```
+
+### No MCP at all
+
+Any agent with a shell can call the CLI: `termvey -f json script.sh` gives
+per-step exit codes, `warnings` and the transcript; `-f markdown` gives the
+block to paste.
+
+### Protocol details
 
 The server speaks MCP over newline-delimited JSON-RPC (protocol versions
 2024-11-05 to 2025-11-25). Tools declare `outputSchema` and annotations

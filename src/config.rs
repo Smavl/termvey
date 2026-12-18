@@ -46,6 +46,9 @@ pub struct Settings {
     pub rows: u16,
     pub timeout_secs: f64,
     pub load_rc: bool,
+    /// The bash to run (4.4 or newer). macOS ships 3.2: point this at
+    /// Homebrew's bash, e.g. /opt/homebrew/bin/bash.
+    pub bash: String,
     pub keep_comments: bool,
     pub final_prompt: bool,
     pub fail_fast: bool,
@@ -73,6 +76,7 @@ impl Default for Settings {
             rows: 30,
             timeout_secs: 30.0,
             load_rc: true,
+            bash: "bash".to_string(),
             keep_comments: false,
             final_prompt: false,
             fail_fast: false,
@@ -146,6 +150,7 @@ pub struct SessionConfig {
     pub rows: Option<u16>,
     pub timeout: Option<f64>,
     pub load_rc: Option<bool>,
+    pub bash: Option<String>,
 }
 
 impl FileConfig {
@@ -224,6 +229,9 @@ impl FileConfig {
         }
         if let Some(v) = self.render.prompt_newline {
             s.prompt_newline = v
+        }
+        if let Some(v) = self.session.bash {
+            s.bash = v
         }
         if let Some(v) = self.session.load_rc {
             s.load_rc = v

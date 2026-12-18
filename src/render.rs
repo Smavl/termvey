@@ -67,7 +67,11 @@ pub fn ansi(doc: &Document) -> String {
 pub fn fenced(body: &str, lang: &str) -> String {
     let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
-    let body = if body.ends_with('\n') { body.to_string() } else { format!("{body}\n") };
+    let body = if body.ends_with('\n') {
+        body.to_string()
+    } else {
+        format!("{body}\n")
+    };
     format!("{fence}{lang}\n{body}{fence}\n")
 }
 

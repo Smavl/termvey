@@ -1,6 +1,11 @@
 ---
 name: termvey
 description: Capture real terminal transcripts for PoCs with termvey. It runs commands in the user's own bash (their prompt, aliases, colors) and returns the session exactly as it looked on screen, with optional redaction of paths, usernames, hostnames and IPs. Use this whenever you write or update a proof of concept, steps to reproduce, exploitation walkthrough or command-line demo for a security advisory, CVE/GHSA submission, bug bounty or pentest report, bug report or README, and whenever you are about to hand-write a `$ command` block with its output, even if the user never mentions termvey. Also use it when the user wants terminal output that "looks like I ran it", or asks to hide their path, username, hostname or internal IPs in a shell transcript.
+license: MIT
+compatibility: Needs the termvey binary on PATH (see https://github.com/Smavl/termvey) and bash 4.4+ on Linux or macOS. Works through its MCP server or its CLI from any agent with a shell.
+metadata:
+  repository: https://github.com/Smavl/termvey
+  version: "0.1.0"
 ---
 
 # termvey: real terminal sessions for PoCs
@@ -20,7 +25,8 @@ transcript is evidence, and an edited one is not evidence any more.
 
 ## Tools
 
-With the termvey MCP server connected you have:
+With the termvey MCP server connected (in any MCP client; tool names may
+carry a client prefix such as `mcp__termvey__run_transcript`) you have:
 
 - `run_transcript`: run `commands` (an array, one entry per typed command;
   one entry may span lines) or a `script`, return the transcript (markdown by
@@ -30,7 +36,8 @@ With the termvey MCP server connected you have:
 - `split_script`: show how a script would be split into typed commands.
   Runs nothing.
 
-Without the MCP server, use the CLI the same way:
+Without the MCP server, any agent that can run shell commands can use the
+CLI the same way:
 `termvey -f markdown -c 'cmd1' -c 'cmd2'` or `termvey -f json script.sh`.
 See `references/options.md` for every option, the config file and the
 `tokens` format.

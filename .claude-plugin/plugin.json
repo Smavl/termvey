@@ -3,7 +3,18 @@
   "version": "0.1.0",
   "description": "Run PoC commands for real in your own bash and get the session back exactly as it looked in your terminal (your prompt, aliases, colors), with path/username/IP redaction. MCP server plus a skill for writing advisory PoCs.",
   "author": {
-    "name": "smavl"
+    "name": "Smavl",
+    "url": "https://github.com/Smavl"
   },
-  "keywords": ["security", "advisory", "poc", "terminal", "transcript", "mcp"]
+  "keywords": [
+    "security",
+    "advisory",
+    "poc",
+    "terminal",
+    "transcript",
+    "mcp"
+  ],
+  "homepage": "https://github.com/Smavl/termvey",
+  "repository": "https://github.com/Smavl/termvey",
+  "license": "MIT"
 }

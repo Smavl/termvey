@@ -278,12 +278,14 @@ pub fn scan_sensitive(text: &str) -> Vec<(TokenKind, Range<usize>)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        if b[i].is_ascii_digit() && boundary_before(b, i)
-            && let Some(end) = ipv4_at(b, i) {
-                out.push((TokenKind::Ipv4, i..end));
-                i = end;
-                continue;
-            }
+        if b[i].is_ascii_digit()
+            && boundary_before(b, i)
+            && let Some(end) = ipv4_at(b, i)
+        {
+            out.push((TokenKind::Ipv4, i..end));
+            i = end;
+            continue;
+        }
         i += 1;
     }
     let local = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
@@ -394,12 +396,18 @@ mod tests {
     #[test]
     fn embedded_values() {
         let found = |t: &str| -> Vec<String> {
-            scan_sensitive(t).into_iter().map(|(_, r)| t[r].to_string()).collect()
+            scan_sensitive(t)
+                .into_iter()
+                .map(|(_, r)| t[r].to_string())
+                .collect()
         };
         assert_eq!(found(r"printf 'ip=127.0.0.1\n'"), ["127.0.0.1"]);
         assert_eq!(found("host:10.0.0.9 me@10.0.0.8"), ["10.0.0.9", "10.0.0.8"]);
         assert_eq!(found("curl http://10.13.37.1:8080/x"), ["10.13.37.1:8080"]);
-        assert_eq!(found(r"\nbob@example.com v1.2.3.4 1.2.3.4.5 300.1.1.1"), ["bob@example.com"]);
+        assert_eq!(
+            found(r"\nbob@example.com v1.2.3.4 1.2.3.4.5 300.1.1.1"),
+            ["bob@example.com"]
+        );
         assert_eq!(found("net 10.0.0.0/24 ok"), ["10.0.0.0/24"]);
         use TokenKind::*;
         assert_eq!(

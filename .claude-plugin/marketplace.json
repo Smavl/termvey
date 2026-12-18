@@ -3,14 +3,25 @@
   "name": "termvey",
   "description": "termvey: authentic terminal transcripts for PoCs",
   "owner": {
-    "name": "smavl"
+    "name": "Smavl",
+    "url": "https://github.com/Smavl"
   },
   "plugins": [
     {
       "name": "termvey",
       "description": "Run PoC commands in your real bash and capture the session as it looked on screen, with redaction.",
       "source": "./",
-      "category": "security"
+      "category": "security",
+      "homepage": "https://github.com/Smavl/termvey",
+      "license": "MIT",
+      "keywords": [
+        "security",
+        "advisory",
+        "poc",
+        "terminal",
+        "transcript",
+        "mcp"
+      ]
     }
   ]
 }
