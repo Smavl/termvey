@@ -170,8 +170,7 @@ pub fn check_bash(bash: &str) -> Result<()> {
     if (major, minor) < (4, 4) {
         bail!(
             "{bash} is bash {major}.{minor}; termvey needs bash 4.4 or newer for prompt expansion. \
-             On macOS: `brew install bash`, then pass --bash /opt/homebrew/bin/bash \
-             (or set session.bash in ~/.config/termvey/config.toml)"
+             Point --bash at a newer one (or set session.bash in ~/.config/termvey/config.toml)"
         );
     }
     Ok(())

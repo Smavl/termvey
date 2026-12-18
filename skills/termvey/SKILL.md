@@ -2,7 +2,7 @@
 name: termvey
 description: Capture real terminal transcripts for PoCs with termvey. It runs commands in the user's own bash (their prompt, aliases, colors) and returns the session exactly as it looked on screen, with optional redaction of paths, usernames, hostnames and IPs. Use this whenever you write or update a proof of concept, steps to reproduce, exploitation walkthrough or command-line demo for a security advisory, CVE/GHSA submission, bug bounty or pentest report, bug report or README, and whenever you are about to hand-write a `$ command` block with its output, even if the user never mentions termvey. Also use it when the user wants terminal output that "looks like I ran it", or asks to hide their path, username, hostname or internal IPs in a shell transcript.
 license: MIT
-compatibility: Needs the termvey binary on PATH (see https://github.com/Smavl/termvey) and bash 4.4+ on Linux or macOS. Works through its MCP server or its CLI from any agent with a shell.
+compatibility: Needs the termvey binary on PATH (see https://github.com/Smavl/termvey) and bash 4.4+ on Linux. Works through its MCP server or its CLI from any agent with a shell.
 metadata:
   repository: https://github.com/Smavl/termvey
   version: "0.1.0"

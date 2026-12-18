@@ -19,7 +19,7 @@
 | `fail_fast` | `--fail-fast` | false | Stop at the first non-zero exit |
 | `keep_comments` | `--keep-comments` | false | Show `# comments` from a script as typed |
 | `load_rc` | `--no-rc` | true | Source `~/.bashrc` |
-| `bash` | `--bash` | `bash` | The bash to run, 4.4+ (macOS: Homebrew's, e.g. `/opt/homebrew/bin/bash`) |
+| `bash` | `--bash` | `bash` | The bash to run, 4.4+ |
 | `fence_lang` | `--fence-lang` | `console` | Language tag on the markdown console fence |
 | `split_files` | `--split-files` | false | Markdown: heredoc file writes become labeled file blocks |
 | `file_label` | `--file-label` | `**{name}**` | Label above a file block (`{name}` = file name; empty = none) |

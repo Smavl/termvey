@@ -19,11 +19,11 @@ uid=1000(me) gid=1000(me) groups=1000(me),998(wheel)
 
 ## Install
 
-Needs bash 4.4 or newer (Linux has it; on macOS `brew install bash` and
-pass `--bash /opt/homebrew/bin/bash` or set `session.bash` in the config).
+Needs bash 4.4 or newer. If your default bash is older, point `--bash` (or
+`session.bash` in the config) at a newer one.
 
 ```sh
-# prebuilt binary (Linux x86_64/aarch64, macOS arm64/x86_64)
+# prebuilt binary (Linux x86_64/aarch64)
 #   https://github.com/Smavl/termvey/releases → put `termvey` on your PATH
 # or from source
 cargo install --git https://github.com/Smavl/termvey

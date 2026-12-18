@@ -46,8 +46,7 @@ pub struct Settings {
     pub rows: u16,
     pub timeout_secs: f64,
     pub load_rc: bool,
-    /// The bash to run (4.4 or newer). macOS ships 3.2: point this at
-    /// Homebrew's bash, e.g. /opt/homebrew/bin/bash.
+    /// The bash to run (4.4 or newer).
     pub bash: String,
     pub keep_comments: bool,
     pub final_prompt: bool,

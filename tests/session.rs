@@ -1,5 +1,5 @@
 //! End-to-end tests against a real bash (4.4+; set TERMVEY_TEST_BASH to
-//! pick one, e.g. Homebrew's on macOS). `~/.bashrc` is not loaded, so the
+//! pick one). `~/.bashrc` is not loaded, so the
 //! results don't depend on the machine.
 
 use std::time::Instant;
